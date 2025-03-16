@@ -30,6 +30,7 @@
 #include "timeval.h" /* for timediff_t */
 #include "asyn.h"
 #include "httpsrr.h"
+#include "genrr.h"
 
 #include <setjmp.h>
 
@@ -74,6 +75,9 @@ struct Curl_dns_entry {
   struct Curl_addrinfo *addr;
 #ifdef USE_HTTPSRR
   struct Curl_https_rrinfo *hinfo;
+#endif
+#ifdef USE_GENRR
+    struct Curl_rrinfo *rinfo;
 #endif
   /* timestamp == 0 -- permanent CURLOPT_RESOLVE entry (does not time out) */
   time_t timestamp;

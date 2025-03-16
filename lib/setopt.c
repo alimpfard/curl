@@ -2687,6 +2687,9 @@ static CURLcode setopt_cptr(struct Curl_easy *data, CURLoption option,
     break;
   }
 #endif
+  case CURLOPT_ADD_DNS_RR:
+    data->set.genrr_rr = curl_slist_append(data->set.genrr_rr, ptr);
+    break;
   default:
     return CURLE_UNKNOWN_OPTION;
   }
@@ -3039,6 +3042,7 @@ CURLcode Curl_vsetopt(struct Curl_easy *data, CURLoption option, va_list param)
     case CURLOPT_SHARE:            /* CURLSH * */
     case CURLOPT_STREAM_DEPENDS:   /* CURL * */
     case CURLOPT_STREAM_DEPENDS_E: /* CURL * */
+    case CURLOPT_ADD_DNS_RR:
       return setopt_pointers(data, option, param);
     default:
       break;

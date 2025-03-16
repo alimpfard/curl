@@ -3573,6 +3573,7 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
   const bool verifypeer = conn_config->verifypeer;
   char error_buffer[256];
   struct alpn_spec alpns;
+  struct Curl_dns_entry* dns = NULL;
 
   /* Make funny stuff to get random input */
   result = ossl_seed(data);
@@ -3972,8 +3973,6 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
       infof(data, "ECH: ECHConfig from command line");
     }
     else {
-      struct Curl_dns_entry *dns = NULL;
-
       if(peer->hostname)
         dns = Curl_fetch_addr(data, peer->hostname, peer->port);
       if(!dns) {
@@ -4033,6 +4032,32 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
     }
   }
 #endif  /* USE_ECH_OPENSSL */
+
+#ifdef USE_GENRR
+  if (peer->hostname)
+    dns = Curl_fetch_addr(data, peer->hostname, peer->port);
+  if (dns && dns->rinfo) {
+    for (struct Curl_rrset_ref* set = dns->rinfo->rrset; set; set = set->next) {
+      if (set->rrset.type != CURL_RTYPE_TLSA)
+        continue;
+      // We have TLSA, enable DANE:
+      if (SSL_CTX_dane_enable(octx->ssl_ctx) != 1) {
+        infof(data, "DANE: SSL_CTX_enable_dane failed");
+        return CURLE_SSL_CONNECT_ERROR;
+      }
+
+      for (struct Curl_rr* rr = set->rrset.rr; rr; rr = rr->next) {
+        struct Curl_rr_tlsa *tlsa = (struct Curl_rr_tlsa*)rr;
+        if (SSL_dane_tlsa_add(octx->ssl, tlsa->usage, tlsa->selector, tlsa->matchingtype, tlsa->data,
+                              tlsa->datalen) != 1)
+        {
+          infof(data, "DANE: SSL_dane_tlsa_add failed");
+          return CURLE_SSL_CONNECT_ERROR;
+        }
+      }
+    }
+  }
+#endif
 
 #endif
 

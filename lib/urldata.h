@@ -1696,6 +1696,9 @@ struct UserDefined {
 #ifdef USE_ECH
   int tls_ech;      /* TLS ECH configuration  */
 #endif
+#ifdef USE_GENRR
+  struct curl_slist *genrr_rr; /* linked list of DNS RRs */
+#endif
   unsigned short use_port; /* which port to use (when not using default) */
 #ifndef CURL_DISABLE_BINDLOCAL
   unsigned short localport; /* local port number to bind to */

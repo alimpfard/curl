@@ -821,6 +821,9 @@ ${SIZEOF_TIME_T_CODE}
 /* Define to 1 to query for HTTPSRR when using DoH */
 #cmakedefine USE_HTTPSRR 1
 
+/* Define to 1 to query for GENRR when using DoH */
+#cmakedefine USE_GENRR 1
+
 /* if ECH support is available */
 #cmakedefine USE_ECH 1
 
