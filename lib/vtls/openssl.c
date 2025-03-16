@@ -3884,6 +3884,28 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
   /* Let's make an SSL structure */
   if(octx->ssl)
     SSL_free(octx->ssl);
+
+
+#ifdef USE_GENRR
+  if (peer->hostname)
+    dns = Curl_fetch_addr(data, peer->hostname, peer->port);
+  if (dns && dns->rinfo)
+  {
+    for (struct Curl_rrset_ref* set = dns->rinfo->rrset; set; set = set->next) {
+      infof(data, "GENRR: Looking at RRset %d", set->rrset.type);
+      if (set->rrset.type != CURL_RTYPE_TLSA)
+        continue;
+      // We have TLSA, enable DANE:
+      infof(data, "DANE: Enabling DANE");
+      if (SSL_CTX_dane_enable(octx->ssl_ctx) != 1) {
+        infof(data, "DANE: SSL_CTX_enable_dane failed");
+        return CURLE_SSL_CONNECT_ERROR;
+      }
+      break;
+    }
+  }
+#endif
+
   octx->ssl = SSL_new(octx->ssl_ctx);
   if(!octx->ssl) {
     failf(data, "SSL: could not create a context (handle)");
@@ -4034,25 +4056,28 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
 #endif  /* USE_ECH_OPENSSL */
 
 #ifdef USE_GENRR
-  if (peer->hostname)
-    dns = Curl_fetch_addr(data, peer->hostname, peer->port);
   if (dns && dns->rinfo) {
+    char* base = peer->hostname; //aprintf("_%d._tcp.%s", peer->port, peer->hostname);
+    infof(data, "GENRR: Using base %s", base);
+    if (SSL_dane_enable(octx->ssl, base) != 1) {
+      infof(data, "DANE: SSL_dane_enable failed");
+      return CURLE_SSL_CONNECT_ERROR;
+    }
+
     for (struct Curl_rrset_ref* set = dns->rinfo->rrset; set; set = set->next) {
+      infof(data, "GENRR: Looking at RRset %d", set->rrset.type);
       if (set->rrset.type != CURL_RTYPE_TLSA)
         continue;
-      // We have TLSA, enable DANE:
-      if (SSL_CTX_dane_enable(octx->ssl_ctx) != 1) {
-        infof(data, "DANE: SSL_CTX_enable_dane failed");
-        return CURLE_SSL_CONNECT_ERROR;
-      }
 
       for (struct Curl_rr* rr = set->rrset.rr; rr; rr = rr->next) {
         struct Curl_rr_tlsa *tlsa = (struct Curl_rr_tlsa*)rr;
+        infof(data, "DANE: Adding TLSA record %d %d %d %zu",
+              tlsa->usage, tlsa->selector, tlsa->matchingtype, tlsa->datalen);
         if (SSL_dane_tlsa_add(octx->ssl, tlsa->usage, tlsa->selector, tlsa->matchingtype, tlsa->data,
                               tlsa->datalen) != 1)
         {
-          infof(data, "DANE: SSL_dane_tlsa_add failed");
-          return CURLE_SSL_CONNECT_ERROR;
+          infof(data, "DANE: SSL_dane_tlsa_add failed: %s",
+                ossl_strerror(ERR_peek_error(), error_buffer, sizeof(error_buffer)));
         }
       }
     }

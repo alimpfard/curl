@@ -3042,7 +3042,6 @@ CURLcode Curl_vsetopt(struct Curl_easy *data, CURLoption option, va_list param)
     case CURLOPT_SHARE:            /* CURLSH * */
     case CURLOPT_STREAM_DEPENDS:   /* CURL * */
     case CURLOPT_STREAM_DEPENDS_E: /* CURL * */
-    case CURLOPT_ADD_DNS_RR:
       return setopt_pointers(data, option, param);
     default:
       break;

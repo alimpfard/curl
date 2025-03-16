@@ -50,13 +50,13 @@ typedef enum {
 
 struct Curl_rrset {
   Curl_rtype type;
-  char *wire_fmt_buf;
-  size_t wire_fmt_buf_len;
-
+  unsigned int class;
   struct Curl_rr* rr;
 };
 
 struct Curl_rr {
+  char *wire_fmt_buf;
+  size_t wire_fmt_buf_len;
   struct Curl_rr *next;
 };
 

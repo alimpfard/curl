@@ -30,6 +30,7 @@
    underscores using a "C_" prefix. */
 typedef enum {
   C_ABSTRACT_UNIX_SOCKET,
+  C_ADD_DNS_RR,
   C_ALPN,
   C_ALT_SVC,
   C_ANYAUTH,

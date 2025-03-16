@@ -1612,6 +1612,13 @@ static CURLcode config2setopts(struct GlobalConfig *global,
     /* new in 7.21.3 */
     my_setopt_slist(curl, CURLOPT_RESOLVE, config->resolve);
 
+#ifdef USE_GENRR
+  if (config->genrr) {
+    for (struct curl_slist *s = config->genrr; s; s = s->next)
+      my_setopt(curl, CURLOPT_ADD_DNS_RR, s->data);
+  }
+#endif
+
   if(config->connect_to)
     /* new in 7.49.0 */
     my_setopt_slist(curl, CURLOPT_CONNECT_TO, config->connect_to);

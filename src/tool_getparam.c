@@ -89,6 +89,9 @@ static ParameterError getstrn(char **str, const char *val,
 /* this array MUST be alphasorted based on the 'lname' */
 static const struct LongShort aliases[]= {
   {"abstract-unix-socket",       ARG_FILE, ' ', C_ABSTRACT_UNIX_SOCKET},
+#ifdef USE_GENRR
+  {"add-dns-rr",                 ARG_STRG, ' ', C_ADD_DNS_RR},
+#endif
   {"alpn",                       ARG_BOOL|ARG_NO|ARG_TLS, ' ', C_ALPN},
   {"alt-svc",                    ARG_STRG, ' ', C_ALT_SVC},
   {"anyauth",                    ARG_BOOL, ' ', C_ANYAUTH},
@@ -1835,6 +1838,9 @@ ParameterError getparameter(const char *flag, /* f or -long-flag */
       nextarg = "";
 
     switch(cmd) {
+    case C_ADD_DNS_RR: /* --add-dns-rr */
+      add2list(&config->genrr, nextarg);
+      break;
     case C_RANDOM_FILE: /* --random-file */
     case C_EGD_FILE: /* --egd-file */
     case C_NTLM_WB: /* --ntlm-wb */

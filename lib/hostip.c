@@ -61,6 +61,7 @@
 #include "strcase.h"
 #include "easy_lock.h"
 #include "strparse.h"
+#include "curl_base64.h"
 
 /* The last 3 #include files should be in this order */
 #include "curl_printf.h"
@@ -324,8 +325,7 @@ static struct Curl_dns_entry *fetch_addr(struct Curl_easy *data,
     if(data->conn->ip_version == CURL_IPRESOLVE_V6)
       pf = PF_INET6;
 #endif
-
-    while(addr) {
+ while(addr) {
       if(addr->ai_family == pf) {
         found = TRUE;
         break;
@@ -339,6 +339,147 @@ static struct Curl_dns_entry *fetch_addr(struct Curl_easy *data,
       Curl_hash_delete(data->dns.hostcache, entry_id, entry_len + 1);
     }
   }
+
+#ifdef USE_ARES
+  if (data->set.genrr_rr) {
+    if (!dns)
+    {
+      dns = calloc(1, sizeof(struct Curl_dns_entry));
+      dns->addr = NULL;
+      dns->rinfo = NULL;
+    }
+    struct curl_slist* list = data->set.genrr_rr;
+    struct Curl_rrinfo rr;
+    rr.rrset = NULL;
+    if (dns->rinfo)
+      rr.rrset = dns->rinfo->rrset;
+
+    struct Curl_rrset_ref* head = rr.rrset;
+    while (head && head->next)
+      head = head->next;
+
+    if (!head) {
+      head = calloc(1, sizeof(struct Curl_rrset_ref));
+      rr.rrset = head;
+    }
+
+    struct Curl_rrset* rrsets = NULL;
+    size_t rrsets_len = 0;
+    ares_dns_rr_t const* ares_rr = NULL;
+    ares_dns_rec_type_t type;
+    ares_dns_class_t class;
+    size_t rdata_length;
+    const unsigned char* rdata;
+    struct Curl_rr* next;
+
+    while (list) {
+      unsigned char* unb64d = NULL;
+      size_t unb64d_len = 0;
+
+      if (Curl_base64_decode(list->data, &unb64d, &unb64d_len) == CURLE_OK) {
+        ares_dns_record_t *record = NULL;
+        if (ares_dns_parse(unb64d, unb64d_len, 0, &record) != ARES_SUCCESS) {
+          infof(data, "DNS RR parse failed");
+          continue;
+        }
+
+        size_t rr_count = ares_dns_record_rr_cnt(record, ARES_SECTION_ANSWER);
+        for (size_t n = 0; n < rr_count; ++n) {
+          ares_rr = ares_dns_record_rr_get_const(record, ARES_SECTION_ANSWER, n);
+          type = ares_dns_rr_get_type(ares_rr);
+          class = ares_dns_rr_get_class(ares_rr);
+          bool found = FALSE;
+          size_t i = 0;
+          for (; i < rrsets_len; ++i) {
+            if (rrsets[i].type == type && rrsets[i].class == class) {
+              infof(data, "DNS RR %d found in cache", type);
+              parse_rr:;
+              struct Curl_rr* tail = rrsets[i].rr;
+              while (tail && tail->next)
+                tail = tail->next;
+
+              rdata_length = 0;
+              rdata = ares_dns_rr_get_bin(ares_rr, ARES_RR_RAW_RR_DATA, &rdata_length);
+
+              switch (type) {
+              case ARES_REC_TYPE_TLSA: {
+                  struct Curl_rr_tlsa* tlsa = calloc(1, sizeof(struct Curl_rr_tlsa));
+                  next = &tlsa->_rr;
+                  tlsa->usage = (unsigned char)ares_dns_rr_get_u8(ares_rr, ARES_RR_TLSA_CERT_USAGE);
+                  tlsa->selector = (unsigned char)ares_dns_rr_get_u8(ares_rr, ARES_RR_TLSA_SELECTOR);
+                  tlsa->matchingtype = (unsigned char)ares_dns_rr_get_u8(ares_rr, ARES_RR_TLSA_MATCH);
+                  unsigned char const* tlsa_data = ares_dns_rr_get_bin(ares_rr, ARES_RR_TLSA_DATA, &tlsa->datalen);
+                  tlsa->data = calloc(tlsa->datalen, 1);
+                  memcpy(tlsa->data, tlsa_data, tlsa->datalen);
+                  infof(data, "TLSA record found in cache (usage: %d, selector: %d, matchingtype: %d)", tlsa->usage, tlsa->selector, tlsa->matchingtype);
+                  break;
+                }
+              case ARES_REC_TYPE_MX: {
+                  struct Curl_rr_mx* mx = calloc(1, sizeof(struct Curl_rr_mx));
+                  next = &mx->_rr;
+                  mx->preference = ares_dns_rr_get_u16(ares_rr, ARES_RR_MX_PREFERENCE);
+                  const char* exchange = ares_dns_rr_get_str(ares_rr, ARES_RR_MX_EXCHANGE);
+                  strncpy(mx->exchange, exchange, CURL_MAXLEN_host_name);
+                  infof(data, "MX record found in cache (preference: %d, exchange: %s)", mx->preference, mx->exchange);
+                  break;
+                }
+              default:
+                next = calloc(1, sizeof(struct Curl_rr));
+                infof(data, "DNS RR %d found in cache", type);
+                break;
+              }
+
+              if (tail)
+                tail->next = next;
+              else
+                rrsets[i].rr = next;
+
+              next->wire_fmt_buf = calloc(rdata_length, 1);
+              memcpy(next->wire_fmt_buf, rdata, rdata_length);
+              next->wire_fmt_buf_len = rdata_length;
+              infof(data, "DNS RR %d parsed into index %d", type, i);
+
+              found = TRUE;
+              break;
+            }
+          }
+          if (found)
+            goto out;
+
+          rrsets = realloc(rrsets, (rrsets_len + 1) * sizeof(struct Curl_rrset));
+          rrsets[rrsets_len].type = type;
+          rrsets[rrsets_len].class = class;
+          rrsets_len++;
+          goto parse_rr;
+          out:;
+        }
+
+        ares_dns_record_destroy(record);
+      } else {
+        printf("DNS RR base64 decode failed\n");
+      }
+
+      list = list->next;
+    }
+
+    dns->rinfo = calloc(1, sizeof(struct Curl_rrinfo));
+    dns->rinfo->rrset = rr.rrset;
+    for (size_t i = 0; i < rrsets_len; ++i) {
+      struct Curl_rrset_ref* ref = calloc(1, sizeof(struct Curl_rrset_ref));
+      ref->rrset = rrsets[i];
+      if (rr.rrset)
+        rr.rrset->next = ref;
+      rr.rrset = ref;
+    }
+
+    // Log it out
+    for (struct Curl_rrset_ref* head = dns->rinfo->rrset; head; head = head->next)
+    {
+      infof(data, "DNS RR %d parsed!", head->rrset.type);
+    }
+  }
+#endif
+
   return dns;
 }
 
