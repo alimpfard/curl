@@ -62,6 +62,7 @@
 #include "select.h"
 #include "strcase.h"
 #include "easy_lock.h"
+#include "curlx/base64.h"
 #include "curlx/strparse.h"
 
 /* The last 2 #include files should be in this order */
@@ -126,6 +127,16 @@ static void show_resolve_info(struct Curl_easy *data,
 #else
 #define show_resolve_info(x,y) Curl_nop_stmt
 #endif
+
+
+static struct Curl_dns_entry *
+dnscache_add_addr(struct Curl_easy *data,
+                  struct Curl_dnscache *dnscache,
+                  struct Curl_addrinfo *addr,
+                  const char *hostname,
+                  size_t hlen, /* length or zero */
+                  int port,
+                  bool permanent);
 
 /*
  * Curl_printable_address() stores a printable version of the 1st address
@@ -378,6 +389,339 @@ static struct Curl_dns_entry *fetch_addr(struct Curl_easy *data,
       Curl_hash_delete(&dnscache->entries, entry_id, entry_len + 1);
     }
   }
+
+  /* Check DANE/DNSSEC validation requirements */
+  if (data && data->set.dane) {
+    /* DANE enabled, need DNSSEC-validated DNS resolution */
+    bool has_upstream;
+    bool trusted_upstream;
+    char* dns_server_ip = NULL;
+
+    // Restrict to HTTPS for now.
+    if (!data->conn || !data->conn->handler ||
+        (data->conn->handler->protocol != CURLPROTO_HTTPS &&
+         data->conn->handler->protocol != CURLPROTO_WSS)) {
+      infof(data, "DANE can only be used with HTTPS connections");
+      dns = NULL;
+    }
+
+#ifdef USE_GENRR
+    if (data->set.genrr_rr != NULL) {
+      infof(data, "DANE: Already resolved via GENRR, skipping second lookup");
+      goto escape_dane;
+    }
+#else
+    /* Can't pass TLSA data to ssl library, so bail */
+    infof(data, "DANE: can only be used with GENRR support");
+    return dnscache_add_addr(data, dnscache, NULL, hostname, 0, port, true);
+#endif
+
+    has_upstream = data->set.str[STRING_DNS_SERVERS] != NULL;
+    trusted_upstream = data->set.upstream_dns_trusted;
+
+    if (!has_upstream) {
+      /* No upstream DNS configured, only look at DNS cache we already checked above */
+      infof(data, "DANE enabled but no upstream DNS configured and no cache hit");
+      dns = NULL;
+      goto escape_dane;
+    }
+
+#ifdef USE_UNBOUND
+    struct ub_ctx *ctx = NULL;
+    struct ub_result *res = NULL;
+    char const *tlsa_lookup_name = NULL;
+    int ub_rc;
+    bool did_set_upstream = FALSE;
+
+    infof(data,
+          "DANE: Using unbound with upstream %s for local DNSSEC validation",
+          data->set.str[STRING_DNS_SERVERS]);
+    ctx = ub_ctx_create();
+    if (!ctx) {
+      infof(data, "DANE: unbound context creation failed");
+      dns = NULL;
+      goto escape_dane;
+    }
+    if ((ub_rc = ub_ctx_resolvconf(ctx, NULL)) != 0) {
+      infof(data, "DANE: unbound failed to read resolv.conf: %s",
+            ub_strerror(ub_rc));
+      ub_ctx_delete(ctx);
+      dns = NULL;
+      goto escape_dane;
+    }
+    if (!data->set.upstream_dns_trusted) {
+      // Enable local DNSSEC validation
+      if ((ub_rc = ub_ctx_add_ta_file(ctx, CURL_DNS_TA_PATH)) != 0) {
+        infof(data, "DANE: unbound failed to load root trust anchors: %s",
+              ub_strerror(ub_rc));
+        ub_ctx_delete(ctx);
+        dns = NULL;
+        goto escape_dane;
+      }
+    }
+
+    dns_server_ip = data->set.str[STRING_DNS_SERVERS];
+    while (1) {
+      char* end = strchr(dns_server_ip, ',');
+      if (end)
+        *end = 0;
+      if ((ub_rc = ub_ctx_set_fwd(ctx, dns_server_ip)) != 0) {
+        infof(data, "DANE: unbound failed to set forwarder %s: %s",
+              data->set.str[STRING_DNS_SERVERS], ub_strerror(ub_rc));
+      } else {
+        did_set_upstream = TRUE;
+      }
+      if (end) {
+        *end = ',';
+        dns_server_ip = end + 1;
+      } else
+        break;
+    }
+
+    if (!did_set_upstream) {
+      infof(data, "DANE: unbound failed to set any valid forwarders");
+      ub_ctx_delete(ctx);
+      dns = NULL;
+      goto escape_dane;
+    }
+
+    tlsa_lookup_name = curl_maprintf("_%d._tcp.%s", port, hostname);
+    ub_rc = ub_resolve(ctx, tlsa_lookup_name, CURL_RTYPE_TLSA, /* IN */ 1, &res);
+    if (ub_rc != 0 || !res) {
+      infof(data, "DANE: unbound resolve failed for %s: %s", hostname,
+            ub_strerror(ub_rc));
+      if (res)
+        ub_resolve_free(res);
+      ub_ctx_delete(ctx);
+      dns = NULL;
+      goto escape_dane;
+    }
+    if (res->havedata) {
+      char *buf_chunk = NULL;
+      size_t buf_len = 0;
+
+      if (!res->secure && !trusted_upstream) {
+        infof(data, "DANE: unbound could not securely validate %s", hostname);
+        ub_resolve_free(res);
+        ub_ctx_delete(ctx);
+        dns = NULL;
+        goto escape_dane;
+      }
+      if (!dns) {
+        struct Curl_addrinfo *addr = NULL;
+        // Lookup the address now
+        if ((ub_rc = ub_resolve(ctx, hostname, ip_version == CURL_IPRESOLVE_V6 ? CURL_RTYPE_AAAA : CURL_RTYPE_A,
+                                /* IN */ 1, &res)) != 0 ||
+            !res) {
+          infof(data, "DANE: unbound address resolve failed for %s: %s",
+                hostname, ub_strerror(ub_rc));
+          if (res)
+            ub_resolve_free(res);
+          ub_ctx_delete(ctx);
+          dns = NULL;
+          goto escape_dane;
+        }
+        if (!res->havedata || !res->secure && !trusted_upstream) {
+          infof(data, "DANE: unbound could not securely validate %s",
+                hostname);
+          ub_resolve_free(res);
+          ub_ctx_delete(ctx);
+          dns = NULL;
+          goto escape_dane;
+        }
+        infof(data, "DANE: unbound address lookup succeeded for %s -> %s",
+              hostname, inet_ntoa(*(struct in_addr *)res->data[0]));
+        addr = Curl_str2addr(inet_ntoa(*(struct in_addr *)res->data[0]), port);
+        if (!addr) {
+          infof(data, "DANE: unbound returned invalid address for %s", hostname);
+          ub_resolve_free(res);
+          ub_ctx_delete(ctx);
+          dns = NULL;
+          goto escape_dane;
+        }
+        dns = dnscache_add_addr(data, dnscache, addr, hostname, 0, port, FALSE);
+        if (!dns) {
+          Curl_freeaddrinfo(addr);
+          ub_resolve_free(res);
+          ub_ctx_delete(ctx);
+          dns = NULL;
+          goto escape_dane;
+        }
+      }
+      infof(data, "DANE: unbound securely validated %s", hostname);
+      // Hang the TLSA records off the config
+      if (curlx_base64_encode(res->answer_packet, res->answer_len, &buf_chunk,
+                              &buf_len) != CURLE_OK) {
+        infof(data, "DANE: base64 encode of TLSA record failed");
+        free(buf_chunk);
+        ub_resolve_free(res);
+        ub_ctx_delete(ctx);
+        dns = NULL;
+        goto escape_dane;
+      }
+
+#ifdef USE_GENRR
+      data->set.genrr_rr = curl_slist_append(data->set.genrr_rr, buf_chunk);
+      infof(data, "DANE: added a TLSA record for %s", hostname);
+#endif
+      free(buf_chunk);
+      ub_resolve_free(res);
+      ub_ctx_delete(ctx);
+      goto escape_dane;
+    }
+    infof(data, "DANE: no TLSA records found for %s", hostname);
+    ub_resolve_free(res);
+    ub_ctx_delete(ctx);
+    dns = NULL;
+    goto escape_dane;
+#else
+    infof(data, "DANE enabled but unbound is not available for DNSSEC validation");
+    dns = NULL;
+    goto escape_dane;
+#endif
+
+    // For DANE, we need to resolve TLSA records for the hostname
+    infof(data, "DANE: Will resolve TLSA records for %s", hostname);
+  }
+escape_dane:;
+
+#if defined(USE_ARES) && defined(USE_GENRR)
+  infof(data, "Checking for GENRR RRs in DNS cache");
+  if (data->set.genrr_rr) {
+    struct curl_slist *list;
+    struct Curl_rrinfo rr;
+    struct Curl_rrset_ref *head;
+    struct Curl_rrset *rrsets = NULL;
+    size_t rrsets_len = 0;
+    ares_dns_rr_t const *ares_rr = NULL;
+    ares_dns_rec_type_t type;
+    ares_dns_class_t class;
+    size_t rdata_length;
+    const unsigned char *rdata;
+    struct Curl_rr *next;
+
+    infof(data, "Checking DNS cache for %s", hostname);
+    if (!dns) {
+      dns = calloc(1, sizeof(struct Curl_dns_entry));
+      dns->addr = NULL;
+      dns->rinfo = NULL;
+    }
+    list = data->set.genrr_rr;
+    rr.rrset = NULL;
+    if (dns->rinfo)
+      rr.rrset = dns->rinfo->rrset;
+
+    head = rr.rrset;
+    while (head && head->next)
+      head = head->next;
+
+    if (!head) {
+      head = calloc(1, sizeof(struct Curl_rrset_ref));
+      rr.rrset = head;
+    }
+    while (list) {
+      unsigned char *unb64d = NULL;
+      size_t unb64d_len = 0;
+
+      infof(data, "Checking DNS RR %s", list->data);
+
+      if (curlx_base64_decode(list->data, &unb64d, &unb64d_len) == CURLE_OK) {
+        ares_dns_record_t *record = NULL;
+        size_t rr_count = 0;
+        infof(data, "DNS RR base64 decode succeeded (len %zu)", unb64d_len);
+        if (ares_dns_parse(unb64d, unb64d_len, 0, &record) != ARES_SUCCESS) {
+          infof(data, "DNS RR parse failed");
+          list = list->next;
+          continue;
+        }
+
+        rr_count = ares_dns_record_rr_cnt(record, ARES_SECTION_ANSWER);
+        infof(data, "Found %zu RRs in DNS record", rr_count);
+        for (size_t n = 0; n < rr_count; ++n) {
+          bool found = FALSE;
+          size_t i = 0;
+          ares_rr =
+              ares_dns_record_rr_get_const(record, ARES_SECTION_ANSWER, n);
+          type = ares_dns_rr_get_type(ares_rr);
+          class = ares_dns_rr_get_class(ares_rr);
+          for (; i < rrsets_len; ++i) {
+            if (rrsets[i].type == (Curl_rtype)type && rrsets[i].class == class) {
+              struct Curl_rr *tail;
+              infof(data, "DNS RR %d found in cache", type);
+            parse_rr:;
+              tail = rrsets[i].rr;
+              while (tail && tail->next)
+                tail = tail->next;
+
+              rdata_length = 0;
+              rdata = ares_dns_rr_get_bin(ares_rr, ARES_RR_RAW_RR_DATA, &rdata_length);
+              switch (type) {
+              case ARES_REC_TYPE_TLSA: {
+                unsigned char const *tlsa_data;
+                struct Curl_rr_tlsa *tlsa = calloc(1, sizeof(struct Curl_rr_tlsa));
+                next = &tlsa->_rr;
+                tlsa->usage = ares_dns_rr_get_u8(ares_rr, ARES_RR_TLSA_CERT_USAGE);
+                tlsa->selector = ares_dns_rr_get_u8(ares_rr, ARES_RR_TLSA_SELECTOR);
+                tlsa->matchingtype = ares_dns_rr_get_u8(ares_rr, ARES_RR_TLSA_MATCH);
+                tlsa_data = ares_dns_rr_get_bin(ares_rr, ARES_RR_TLSA_DATA, &tlsa->datalen);
+                tlsa->data = calloc(tlsa->datalen, 1);
+                memcpy(tlsa->data, tlsa_data, tlsa->datalen);
+                infof(data,
+                      "TLSA record found in cache (usage: %d, selector: %d, "
+                      "matchingtype: %d)",
+                      tlsa->usage, tlsa->selector, tlsa->matchingtype);
+                break;
+              }
+              default:
+                next = calloc(1, sizeof(struct Curl_rr));
+                infof(data, "DNS RR %d found in cache", type);
+                break;
+              }
+
+              if (tail)
+                tail->next = next;
+              else
+                rrsets[i].rr = next;
+
+              next->wire_fmt_buf = calloc(rdata_length, 1);
+              memcpy(next->wire_fmt_buf, rdata, rdata_length);
+              next->wire_fmt_buf_len = rdata_length;
+
+              found = TRUE;
+              break;
+            }
+          }
+          if (found)
+            goto out;
+
+          rrsets = realloc(rrsets, (rrsets_len + 1) * sizeof(struct Curl_rrset));
+          rrsets[rrsets_len].type = (Curl_rtype)type;
+          rrsets[rrsets_len].class = class;
+          rrsets_len++;
+          goto parse_rr;
+        out:;
+        }
+
+        ares_dns_record_destroy(record);
+      } else {
+        infof(data, "DNS RR base64 decode failed");
+      }
+
+      list = list->next;
+    }
+
+    dns->rinfo = calloc(1, sizeof(struct Curl_rrinfo));
+    dns->rinfo->rrset = rr.rrset;
+    for (size_t i = 0; i < rrsets_len; ++i) {
+      struct Curl_rrset_ref *ref = calloc(1, sizeof(struct Curl_rrset_ref));
+      ref->rrset = rrsets[i];
+      if (rr.rrset)
+        rr.rrset->next = ref;
+      rr.rrset = ref;
+    }
+  }
+#endif
+
   return dns;
 }
 

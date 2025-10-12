@@ -112,6 +112,9 @@ static const struct LongShort aliases[]= {
   {"crlf",                       ARG_BOOL, ' ', C_CRLF},
   {"crlfile",                    ARG_FILE|ARG_TLS, ' ', C_CRLFILE},
   {"curves",                     ARG_STRG|ARG_TLS, ' ', C_CURVES},
+#if defined(USE_UNBOUND) || defined(USE_GENRR)
+  {"dane",                       ARG_BOOL, ' ', C_DANE},
+#endif
   {"data",                       ARG_STRG, 'd', C_DATA},
   {"data-ascii",                 ARG_STRG, ' ', C_DATA_ASCII},
   {"data-binary",                ARG_STRG, ' ', C_DATA_BINARY},
@@ -359,6 +362,7 @@ static const struct LongShort aliases[]= {
   {"trace-config",               ARG_STRG, ' ', C_TRACE_CONFIG},
   {"trace-ids",                  ARG_BOOL, ' ', C_TRACE_IDS},
   {"trace-time",                 ARG_BOOL, ' ', C_TRACE_TIME},
+  {"trusted-upstream-dns",       ARG_BOOL, ' ', C_TRUSTED_UPSTREAM_DNS},
   {"unix-socket",                ARG_FILE, ' ', C_UNIX_SOCKET},
   {"upload-file",                ARG_FILE, 'T', C_UPLOAD_FILE},
   {"upload-flags",               ARG_STRG, ' ', C_UPLOAD_FLAGS},
@@ -1840,6 +1844,11 @@ static ParameterError opt_bool(struct OperationConfig *config,
   case C_BASIC: /* --basic */
     togglebit(toggle, &config->authtype, CURLAUTH_BASIC);
     break;
+#if defined(USE_UNBOUND) || defined(USE_GENRR)
+  case C_DANE: /* --dane */
+    config->dane = toggle;
+    break;
+#endif
 #ifdef USE_WATT32
   case C_WDEBUG: /* --wdebug */
     dbug_init();
@@ -1865,6 +1874,9 @@ static ParameterError opt_bool(struct OperationConfig *config,
     config->ftp_ssl_ccc = toggle;
     if(!config->ftp_ssl_ccc_mode)
       config->ftp_ssl_ccc_mode = CURLFTPSSL_CCC_PASSIVE;
+    break;
+  case C_TRUSTED_UPSTREAM_DNS: /* --trusted-upstream-dns */
+    config->trusted_upstream_dns = toggle;
     break;
   case C_TCP_NODELAY: /* --tcp-nodelay */
     config->tcp_nodelay = toggle;

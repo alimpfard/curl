@@ -154,6 +154,9 @@ struct OperationConfig {
   curl_mime *mimepost;
   struct curl_slist *telnet_options;
   struct curl_slist *resolve;
+#ifdef USE_GENRR
+  struct curl_slist* genrr;
+#endif
   struct curl_slist *connect_to;
   char *preproxy;
   char *proxy_service_name; /* set authentication service name for HTTP and
@@ -321,6 +324,8 @@ struct OperationConfig {
   BIT(rm_partial);                /* on error, remove partially written output
                                      files */
   BIT(skip_existing);
+  BIT(dane);                      /* enable DANE TLSA validation */
+  BIT(trusted_upstream_dns);      /* trust upstream DNS server */
 };
 
 #if defined(_WIN32) && !defined(UNDER_CE)

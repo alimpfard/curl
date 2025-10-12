@@ -3739,6 +3739,7 @@ ossl_init_session_and_alpns(struct ossl_ctx *octx,
   struct ssl_config_data *ssl_config = Curl_ssl_cf_get_config(cf, data);
   struct ssl_primary_config *conn_cfg = Curl_ssl_cf_get_primary_config(cf);
   struct alpn_spec alpns;
+  struct Curl_dns_entry* dns = NULL;
   char error_buffer[256];
   CURLcode result;
 
@@ -3812,6 +3813,45 @@ ossl_init_session_and_alpns(struct ossl_ctx *octx,
       failf(data, "Error setting ALPN");
       return CURLE_SSL_CONNECT_ERROR;
     }
+  }
+#endif
+
+#ifdef USE_GENRR
+  if (peer->hostname)
+    dns = Curl_dnscache_get(data, peer->hostname, peer->port, cf->conn->ip_version);
+  if (dns && dns->rinfo) {
+    char *base =
+        peer->hostname; // aprintf("_%d._tcp.%s", peer->port, peer->hostname);
+    bool first = TRUE;
+    infof(data, "GENRR: Using base %s", base);
+    for (struct Curl_rrset_ref *set = dns->rinfo->rrset; set; set = set->next) {
+      infof(data, "GENRR: Looking at RRset %d", set->rrset.type);
+      if (set->rrset.type != CURL_RTYPE_TLSA)
+        continue;
+
+      if (first && SSL_dane_enable(octx->ssl, base) != 1) {
+        infof(data, "DANE: SSL_dane_enable failed: %s",
+              ossl_strerror(ERR_peek_error(), error_buffer,
+                            sizeof(error_buffer)));
+        return CURLE_SSL_CONNECT_ERROR;
+      }
+      first = FALSE;
+
+      for (struct Curl_rr *rr = set->rrset.rr; rr; rr = rr->next) {
+        struct Curl_rr_tlsa *tlsa = (struct Curl_rr_tlsa *)rr;
+        infof(data, "DANE: Adding TLSA record %d %d %d {%zu}", tlsa->usage,
+              tlsa->selector, tlsa->matchingtype, tlsa->datalen);
+        if (SSL_dane_tlsa_add(octx->ssl, tlsa->usage, tlsa->selector,
+                              tlsa->matchingtype, tlsa->data,
+                              tlsa->datalen) != 1) {
+          infof(data, "DANE: SSL_dane_tlsa_add failed: %s",
+                ossl_strerror(ERR_peek_error(), error_buffer,
+                              sizeof(error_buffer)));
+        }
+      }
+    }
+  } else {
+    infof(data, "GENRR: No DNS info available (dns=%p)", dns);
   }
 #endif
 
@@ -3960,9 +4000,39 @@ static CURLcode ossl_init_ssl(struct ossl_ctx *octx,
                               void *ssl_user_data,
                               Curl_ossl_init_session_reuse_cb *sess_reuse_cb)
 {
+  struct Curl_dns_entry* dns = NULL;
+  char error_buffer[256];
+
   /* Let's make an SSL structure */
   if(octx->ssl)
     SSL_free(octx->ssl);
+
+#ifdef USE_GENRR
+  if (peer->hostname)
+    dns = Curl_dnscache_get(data, peer->hostname, peer->port,
+                            cf->conn->ip_version);
+  if (dns && dns->rinfo) {
+    bool found_tlsa = FALSE;
+    for (struct Curl_rrset_ref *set = dns->rinfo->rrset; set; set = set->next) {
+      infof(data, "GENRR: Looking at RRset %d", set->rrset.type);
+      if (set->rrset.type != CURL_RTYPE_TLSA)
+        continue;
+
+      found_tlsa = TRUE;
+    }
+
+    if (found_tlsa) {
+      infof(data, "DANE: Enabling DANE");
+      if (SSL_CTX_dane_enable(octx->ssl_ctx) != 1) {
+        infof(data, "DANE: SSL_CTX_dane_enable failed: %s",
+              ossl_strerror(ERR_peek_error(), error_buffer,
+                            sizeof(error_buffer)));
+        return CURLE_SSL_CONNECT_ERROR;
+      }
+    }
+  }
+#endif
+
   octx->ssl = SSL_new(octx->ssl_ctx);
   if(!octx->ssl) {
     failf(data, "SSL: could not create a context (handle)");

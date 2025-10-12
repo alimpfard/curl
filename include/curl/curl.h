@@ -2259,6 +2259,17 @@ typedef enum {
   /* set TLS supported signature algorithms */
   CURLOPT(CURLOPT_SSL_SIGNATURE_ALGORITHMS, CURLOPTTYPE_STRINGPOINT, 328),
 
+  CURLOPT(CURLOPT_ADD_DNS_RR, CURLOPTTYPE_STRINGPOINT, 329),
+
+  /* Enable DANE TLSA validation */
+  CURLOPT(CURLOPT_DANE, CURLOPTTYPE_LONG, 330),
+
+  /* Specify upstream DNS server for DNSSEC validation */
+  CURLOPT(CURLOPT_UPSTREAM_DNS, CURLOPTTYPE_STRINGPOINT, 331),
+
+  /* Trust upstream DNS server */
+  CURLOPT(CURLOPT_UPSTREAM_DNS_TRUSTED, CURLOPTTYPE_LONG, 332),
+
   CURLOPT_LASTENTRY /* the last unused */
 } CURLoption;
 

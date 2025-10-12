@@ -25,6 +25,9 @@
 /* Location of default ca bundle */
 #cmakedefine CURL_CA_BUNDLE "${CURL_CA_BUNDLE}"
 
+/* Location of default DNS trust anchor */
+#cmakedefine CURL_DNS_TA_PATH "${CURL_DNS_TA_PATH}"
+
 /* define "1" to use built-in ca store of TLS backend */
 #cmakedefine CURL_CA_FALLBACK 1
 
@@ -746,6 +749,9 @@ ${SIZEOF_TIME_T_CODE}
 /* Define to 1 if you have the quiche_conn_set_qlog_fd function. */
 #cmakedefine HAVE_QUICHE_CONN_SET_QLOG_FD 1
 
+/* to use Unbound as a stub resolver */
+#cmakedefine USE_UNBOUND 1
+
 /* if Unix domain sockets are enabled  */
 #cmakedefine USE_UNIX_SOCKETS 1
 
@@ -793,6 +799,9 @@ ${SIZEOF_TIME_T_CODE}
 
 /* Define to 1 to query for HTTPSRR when using DoH */
 #cmakedefine USE_HTTPSRR 1
+
+/* Define to 1 to query for GENRR when using DoH */
+#cmakedefine USE_GENRR 1
 
 /* if ECH support is available */
 #cmakedefine USE_ECH 1

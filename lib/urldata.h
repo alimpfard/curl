@@ -1268,8 +1268,10 @@ enum dupstring {
   STRING_HSTS,                  /* CURLOPT_HSTS */
 #endif
   STRING_SASL_AUTHZID,          /* CURLOPT_SASL_AUTHZID */
-#ifdef USE_ARES
+#if defined(USE_ARES) || defined(USE_UNBOUND)
   STRING_DNS_SERVERS,
+#endif
+#ifdef USE_ARES
   STRING_DNS_INTERFACE,
   STRING_DNS_LOCAL_IP4,
   STRING_DNS_LOCAL_IP6,
@@ -1474,6 +1476,9 @@ struct UserDefined {
   short maxredirs;    /* maximum no. of http(s) redirects to follow,
                          set to -1 for infinity */
   unsigned short expect_100_timeout; /* in milliseconds */
+#ifdef USE_GENRR
+  struct curl_slist *genrr_rr; /* linked list of DNS RRs */
+#endif
   unsigned short use_port; /* which port to use (when not using default) */
 #ifndef CURL_DISABLE_BINDLOCAL
   unsigned short localport; /* local port number to bind to */
@@ -1593,6 +1598,8 @@ struct UserDefined {
   BIT(suppress_connect_headers); /* suppress proxy CONNECT response headers
                                     from user callbacks */
   BIT(dns_shuffle_addresses); /* whether to shuffle addresses before use */
+  BIT(dane); /* DANE TLSA validation enabled */
+  BIT(upstream_dns_trusted); /* trust upstream DNS server */
 #ifndef CURL_DISABLE_PROXY
   BIT(haproxyprotocol); /* whether to send HAProxy PROXY protocol v1
                            header */

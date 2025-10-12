@@ -1028,6 +1028,22 @@ CURLcode config2setopts(struct OperationConfig *config,
 
   my_setopt_slist(curl, CURLOPT_RESOLVE, config->resolve);
   my_setopt_slist(curl, CURLOPT_CONNECT_TO, config->connect_to);
+  
+#ifdef USE_GENRR
+  if (config->genrr) {
+    for (struct curl_slist *s = config->genrr; s; s = s->next) {
+      printf("Adding %s as DNS RR\n", s->data);
+      my_setopt(curl, CURLOPT_ADD_DNS_RR, s->data);
+    }
+  }
+#endif
+
+  /* DANE and upstream DNS options */
+  if(config->dane)
+    my_setopt_long(curl, CURLOPT_DANE, 1L);
+
+  if(config->trusted_upstream_dns)
+    my_setopt_long(curl, CURLOPT_UPSTREAM_DNS_TRUSTED, 1L);
 
   if(feature_tls_srp)
     tls_srp_setopts(config, curl);

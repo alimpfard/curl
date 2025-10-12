@@ -838,6 +838,12 @@ static CURLcode setopt_bool(struct Curl_easy *data, CURLoption option,
     s->dns_shuffle_addresses = enabled;
     break;
 #endif
+  case CURLOPT_DANE:
+    s->dane = enabled;
+    break;
+  case CURLOPT_UPSTREAM_DNS_TRUSTED:
+    s->upstream_dns_trusted = enabled;
+    break;
   case CURLOPT_DISALLOW_USERNAME_IN_URL:
     s->disallow_username_in_url = enabled;
     break;
@@ -2447,13 +2453,14 @@ static CURLcode setopt_cptr(struct Curl_easy *data, CURLoption option,
     break;
 #endif
 #endif
-#ifdef CURLRES_ARES
+#if defined(USE_ARES) || defined(USE_UNBOUND)
   case CURLOPT_DNS_SERVERS:
     result = Curl_setstropt(&s->str[STRING_DNS_SERVERS], ptr);
     if(result)
       return result;
     return Curl_async_ares_set_dns_servers(data);
-
+#endif
+#ifdef CURLRES_ARES
   case CURLOPT_DNS_INTERFACE:
     result = Curl_setstropt(&s->str[STRING_DNS_INTERFACE], ptr);
     if(result)
@@ -2471,7 +2478,6 @@ static CURLcode setopt_cptr(struct Curl_easy *data, CURLoption option,
     if(result)
       return result;
     return Curl_async_ares_set_dns_local_ip6(data);
-
 #endif
 #ifdef USE_UNIX_SOCKETS
   case CURLOPT_UNIX_SOCKET_PATH:
@@ -2583,6 +2589,11 @@ static CURLcode setopt_cptr(struct Curl_easy *data, CURLoption option,
     }
     break;
   }
+#endif
+#ifdef USE_GENRR
+  case CURLOPT_ADD_DNS_RR:
+    data->set.genrr_rr = curl_slist_append(data->set.genrr_rr, ptr);
+    break;
 #endif
   default:
     return CURLE_UNKNOWN_OPTION;
