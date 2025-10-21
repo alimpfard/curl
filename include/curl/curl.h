@@ -2264,9 +2264,6 @@ typedef enum {
   /* Enable DANE TLSA validation */
   CURLOPT(CURLOPT_DANE, CURLOPTTYPE_LONG, 330),
 
-  /* Specify upstream DNS server for DNSSEC validation */
-  CURLOPT(CURLOPT_UPSTREAM_DNS, CURLOPTTYPE_STRINGPOINT, 331),
-
   /* Trust upstream DNS server */
   CURLOPT(CURLOPT_UPSTREAM_DNS_TRUSTED, CURLOPTTYPE_LONG, 332),
 

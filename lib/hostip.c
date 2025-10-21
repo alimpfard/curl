@@ -482,7 +482,7 @@ static struct Curl_dns_entry *fetch_addr(struct Curl_easy *data,
       infof(data, "DANE: unbound failed to set any valid forwarders");
       ub_ctx_delete(ctx);
       dns = NULL;
-      goto escape_dane;
+      return dnscache_add_addr(data, dnscache, NULL, hostname, 0, port, true);
     }
 
     tlsa_lookup_name = curl_maprintf("_%d._tcp.%s", port, hostname);
@@ -494,7 +494,7 @@ static struct Curl_dns_entry *fetch_addr(struct Curl_easy *data,
         ub_resolve_free(res);
       ub_ctx_delete(ctx);
       dns = NULL;
-      goto escape_dane;
+      return dnscache_add_addr(data, dnscache, NULL, hostname, 0, port, true);
     }
     if (res->havedata) {
       char *buf_chunk = NULL;
@@ -505,7 +505,7 @@ static struct Curl_dns_entry *fetch_addr(struct Curl_easy *data,
         ub_resolve_free(res);
         ub_ctx_delete(ctx);
         dns = NULL;
-        goto escape_dane;
+        return dnscache_add_addr(data, dnscache, NULL, hostname, 0, port, true);
       }
       if (!dns) {
         struct Curl_addrinfo *addr = NULL;
@@ -519,7 +519,7 @@ static struct Curl_dns_entry *fetch_addr(struct Curl_easy *data,
             ub_resolve_free(res);
           ub_ctx_delete(ctx);
           dns = NULL;
-          goto escape_dane;
+          return dnscache_add_addr(data, dnscache, NULL, hostname, 0, port, true);
         }
         if (!res->havedata || !res->secure && !trusted_upstream) {
           infof(data, "DANE: unbound could not securely validate %s",
@@ -527,7 +527,7 @@ static struct Curl_dns_entry *fetch_addr(struct Curl_easy *data,
           ub_resolve_free(res);
           ub_ctx_delete(ctx);
           dns = NULL;
-          goto escape_dane;
+          return dnscache_add_addr(data, dnscache, NULL, hostname, 0, port, true);
         }
         infof(data, "DANE: unbound address lookup succeeded for %s -> %s",
               hostname, inet_ntoa(*(struct in_addr *)res->data[0]));
@@ -537,7 +537,7 @@ static struct Curl_dns_entry *fetch_addr(struct Curl_easy *data,
           ub_resolve_free(res);
           ub_ctx_delete(ctx);
           dns = NULL;
-          goto escape_dane;
+          return dnscache_add_addr(data, dnscache, NULL, hostname, 0, port, true);
         }
         dns = dnscache_add_addr(data, dnscache, addr, hostname, 0, port, FALSE);
         if (!dns) {
@@ -545,7 +545,7 @@ static struct Curl_dns_entry *fetch_addr(struct Curl_easy *data,
           ub_resolve_free(res);
           ub_ctx_delete(ctx);
           dns = NULL;
-          goto escape_dane;
+          return dnscache_add_addr(data, dnscache, NULL, hostname, 0, port, true);
         }
       }
       infof(data, "DANE: unbound securely validated %s", hostname);
@@ -557,7 +557,7 @@ static struct Curl_dns_entry *fetch_addr(struct Curl_easy *data,
         ub_resolve_free(res);
         ub_ctx_delete(ctx);
         dns = NULL;
-        goto escape_dane;
+        return dnscache_add_addr(data, dnscache, NULL, hostname, 0, port, true);
       }
 
 #ifdef USE_GENRR
@@ -573,7 +573,7 @@ static struct Curl_dns_entry *fetch_addr(struct Curl_easy *data,
     ub_resolve_free(res);
     ub_ctx_delete(ctx);
     dns = NULL;
-    goto escape_dane;
+    return dnscache_add_addr(data, dnscache, NULL, hostname, 0, port, true);
 #else
     infof(data, "DANE enabled but unbound is not available for DNSSEC validation");
     dns = NULL;
